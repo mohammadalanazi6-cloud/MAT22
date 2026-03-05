@@ -1,18 +1,28 @@
 name: Professor Bot Run
+
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '*/15 * * * *' # تشغيل تلقائي كل 15 دقيقة
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - name: Checkout code
+        uses: actions/checkout@v2
+
       - name: Set up Python
         uses: actions/setup-python@v2
         with:
-          python-version: '3.9'
+          python-version: '3.12' # تم التحديث لحل خطأ pandas_ta
+
       - name: Install dependencies
-        run: pip install yfinance pandas pandas_ta requests
+        run: |
+          pip install yfinance pandas pandas_ta requests
+
       - name: Run Bot
-        run: python "هيئة النقل الحضري"
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python MTA
