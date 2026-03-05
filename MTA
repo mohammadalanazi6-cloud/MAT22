@@ -1,0 +1,88 @@
+import yfinance as yf
+import pandas as pd
+import pandas_ta as ta
+import requests
+
+# ============================================================
+# 1. إعدادات التنبيه (ضع بياناتك هنا)
+# ============================================================
+TELEGRAM_TOKEN =8421505421:AAGioKD10syln4txJWrk9r7
+UJxbpnzAbZ4o
+CHAT_ID =1919783588
+
+# قائمة الأسهم التي تريد مراقبتها
+TICKERS = ["AAPL", "TSLA", "NVDA", "AMD", "MSFT", "GOOGL", "META", "AMZN"]
+
+def send_telegram(message):
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage?chat_id={CHAT_ID}&text={message}"
+    try:
+        requests.get(url)
+    except:
+        pass
+
+def scan():
+    for symbol in TICKERS:
+        try:
+            # جلب بيانات 15 دقيقة (للمؤشرات الحظية) وبيانات يومية (للمقارنة وإغلاق أمس)
+            df = yf.download(symbol, period="20d", interval="15m", progress=False)
+            df_daily = yf.download(symbol, period="10d", interval="1d", progress=False)
+            
+            if len(df) < 260: continue
+
+            # --- [ 2. حساب VWAP الحي وانحرافه ] ---
+            df['hlc3'] = (df['High'] + df['Low'] + df['Close']) / 3
+            # إعادة ضبط VWAP مع بداية كل يوم (كما في كودك)
+            df['date'] = df.index.date
+            df['vwap_live'] = df.groupby('date').apply(lambda x: (x['hlc3'] * x['Volume']).cumsum() / x['Volume'].cumsum()).reset_index(level=0, drop=True)
+            df['current_dev'] = (df['Close'] - df['vwap_live']) / df['vwap_live']
+
+            # --- [ 3 & 4. حساب متوسط 6 أيام (اليوم + 5 ماضية) ] ---
+            # حساب انحراف الأيام الماضية
+            df_daily['d_dev'] = (df_daily['Close'] - df_daily['Close'].rolling(2).mean()) / df_daily['Close'].rolling(2).mean() # تقريب للـ VWAP اليومي
+            d1, d2, d3, d4, d5 = df_daily['d_dev'].iloc[-2], df_daily['d_dev'].iloc[-3], df_daily['d_dev'].iloc[-4], df_daily['d_dev'].iloc[-5], df_daily['d_dev'].iloc[-6]
+            avg6_val = (df['current_dev'].iloc[-1] + d1 + d2 + d3 + d4 + d5) / 6
+            prev_avg6 = (df['current_dev'].iloc[-2] + d1 + d2 + d3 + d4 + d5) / 6 # تقريب للمقارنة بالسابقة
+
+            # --- [ 5. RVOL - متوسط 260 شمعة ] ---
+            avg_vol = df['Volume'].rolling(window=260).mean()
+            rvol = df['Volume'] / avg_vol
+
+            # --- [ 6. RSI/EMA Ratio (14) ] ---
+            ema_val = ta.ema(df['Close'], length=14)
+            rsi_ema = df['Close'] / ema_val
+
+            # --- [ 7. MACD Histogram % ] ---
+            macd = ta.macd(df['Close'], fast=12, slow=26, signal=9)
+            hist_pct = (macd['MACDh_12_26_9'] / df['Close']) * 100
+
+            # --- [ 8. إغلاق الجلسة الماضية ] ---
+            prev_day_close = df_daily['Close'].iloc[-2]
+
+            # ============================================================
+            # 9. تطبيق شروطك - النطاقات والتصاعد
+            # ============================================================
+            # شروط النطاقات
+            cond_vwap    = -0.0040 <= avg6_val <= -0.0010
+            cond_rvol    = 0.70 <= rvol.iloc[-1] <= 1.50
+            cond_rsi_ema = 0.85 <= rsi_ema.iloc[-1] <= 0.95
+            cond_hist    = 0.26 <= hist_pct.iloc[-1] <= 0.43
+
+            # شروط التصاعد (أعلى من الشمعة السابقة)
+            cond_up = (rvol.iloc[-1] > rvol.iloc[-2] and 
+                       rsi_ema.iloc[-1] > rsi_ema.iloc[-2] and 
+                       hist_pct.iloc[-1] > hist_pct.iloc[-2] and
+                       avg6_val > prev_avg6)
+
+            # سعر أعلى من إغلاق أمس
+            cond_above_prev = df['Close'].iloc[-1] > prev_day_close
+
+            # --- [ القرار النهائي ] ---
+            if cond_vwap and cond_rvol and cond_rsi_ema and cond_hist and cond_up and cond_above_prev:
+                msg = f"🚀 إشارة BUY (البروفيسور)\nالسهم: {symbol}\nالسعر الحالي: {df['Close'].iloc[-1]:.2f}\nالمتوسط 6 أيام: {avg6_val:.4f}\nRVOL: {rvol.iloc[-1]:.2f}"
+                send_telegram(msg)
+
+        except Exception as e:
+            continue
+
+if __name__ == "__main__":
+    scan()
